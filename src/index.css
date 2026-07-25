@@ -1,0 +1,80 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 40 33% 96%;
+    --foreground: 30 12% 15%;
+
+    --card: 40 40% 99%;
+    --card-foreground: 30 12% 15%;
+
+    --border: 34 20% 87%;
+    --input: 34 20% 87%;
+
+    --muted: 36 24% 92%;
+    --muted-foreground: 30 8% 45%;
+
+    --accent: 22 55% 94%;
+    --accent-foreground: 16 45% 30%;
+
+    --primary: 16 65% 58%;
+    --primary-foreground: 40 40% 98%;
+
+    --secondary: 34 18% 90%;
+    --secondary-foreground: 30 12% 15%;
+
+    --success: 145 24% 42%;
+    --warning: 38 68% 42%;
+    --destructive: 8 55% 50%;
+    --destructive-foreground: 40 40% 98%;
+
+    --ring: 16 65% 58%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-y: none;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(34 20% 82%);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@layer utilities {
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes slide-up { from { transform: translateY(16px); opacity: 0.6; } to { transform: translateY(0); opacity: 1; } }
+  @keyframes slide-right { from { transform: translateX(16px); opacity: 0.6; } to { transform: translateX(0); opacity: 1; } }
+  .animate-in { animation-duration: 200ms; animation-fill-mode: both; animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+  .fade-in { animation-name: fade-in; }
+  .slide-in-from-bottom { animation-name: slide-up; }
+  .slide-in-from-right { animation-name: slide-right; }
+}
