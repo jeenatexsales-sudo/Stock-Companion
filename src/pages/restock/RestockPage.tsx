@@ -10,11 +10,11 @@ import { StatCard } from "@/components/StatCard";
 import { OrderRow } from "@/components/OrderRestockRow";
 import { EntryForm } from "@/components/EntryForm";
 
-const today = () => new Date().toISOString().slice(0, 10);
+import { indiaDate as today } from "@/lib/utils";
 
 export default function RestockPage() {
   const [date, setDate] = useState(today());
-  const [open, setOpen] = useState(false);
+  const [restockEntryOpen, setRestockEntryOpen] = useState(false);
   const { data: rows = [] } = useQuery(restocksQuery(date));
   const totalUnits = rows.reduce((s, r) => s + (r.restock_items ?? []).reduce((a, i) => a + i.qty, 0), 0);
 
@@ -25,7 +25,7 @@ export default function RestockPage() {
         <StatCard label="Units added" value={totalUnits} tone="from-success/20 to-success/5" />
       </div>
 
-      <div className="rounded-2xl border border-border bg-card p-3 shadow-warm">
+      <div className="rounded-2xl border border-border bg-card p-3 shadow-surface">
         <Label className="flex items-center gap-1.5 text-xs text-muted-foreground"><Calendar className="h-3.5 w-3.5" /> Restock date</Label>
         <div className="mt-1.5 flex items-center gap-2">
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="flex-1" />
@@ -33,7 +33,7 @@ export default function RestockPage() {
         </div>
       </div>
 
-      <Button className="w-full" size="lg" onClick={() => setOpen(true)}><Plus className="mr-1.5 h-4 w-4" /> Add restock entry</Button>
+      <Button type="button" className="w-full" size="lg" onClick={() => setRestockEntryOpen(true)}><Plus className="mr-1.5 h-4 w-4" /> Add restock entry</Button>
 
       {rows.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border p-8 text-center">
@@ -47,10 +47,10 @@ export default function RestockPage() {
         </div>
       )}
 
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet open={restockEntryOpen} onOpenChange={setRestockEntryOpen}>
         <SheetContent side="bottom">
           <SheetHeader><SheetTitle>Add restock</SheetTitle></SheetHeader>
-          <EntryForm kind="restock" date={date} onDone={() => setOpen(false)} />
+          <EntryForm kind="restock" date={date} onDone={() => setRestockEntryOpen(false)} />
         </SheetContent>
       </Sheet>
     </div>

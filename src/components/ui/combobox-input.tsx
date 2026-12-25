@@ -36,7 +36,7 @@ export function ComboboxInput({
         onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
       />
       {open && filtered.length > 0 && (
-        <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-48 overflow-y-auto rounded-xl border border-border bg-card shadow-warm-md">
+        <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-48 overflow-y-auto rounded-xl border border-border bg-card shadow-surface-md">
           {filtered.map((o) => (
             <button
               key={o}

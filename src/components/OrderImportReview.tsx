@@ -2,8 +2,10 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { catalogsQuery, findCatalogForSku, type Catalog } from "@/lib/queries";
-import { normalizeSize } from "@/lib/sizeOrder";
+import { catalogsQuery, type Catalog } from "@/lib/queries";
+import { findCatalogForSku, resolveStockSize, availableToPack, splitEnabled, quantitiesBySize } from "@/lib/inventory";
+import { postStock, refreshStock } from "@/lib/stockActions";
+import { indiaDate } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { toast } from "sonner";
 import { CheckCircle2, AlertTriangle, XCircle, Loader2 } from "lucide-react";
@@ -16,39 +18,60 @@ type MatchedItem = {
 type Grouped = { catalog: Catalog; productName: string; items: MatchedItem[] };
 
 export function OrderImportReview({
-  open, onOpenChange, rows, source, onConfirmed, autoConfirm,
+  open, onOpenChange, rows, source, onConfirmed, autoConfirm, date = indiaDate(),
 }: {
   open: boolean; onOpenChange: (v: boolean) => void; rows: ParsedRow[]; source: "label" | "manifest";
-  onConfirmed?: () => void; autoConfirm?: boolean;
+  date?: string; onConfirmed?: () => void; autoConfirm?: boolean;
 }) {
   const qc = useQueryClient();
   const { data: catalogs = [] } = useQuery(catalogsQuery());
+  const [request] = useState(() => crypto.randomUUID());
+  const split = catalogs.some(c => c.product?.product_sizes.some(splitEnabled));
+  const refs = useMemo(() => Array.from(new Set(rows.map(r=>r.orderNo?.trim()).filter(Boolean) as string[])), [rows]);
+  const packed = useQuery({
+    queryKey:["packed_orders",refs], enabled: open && split && !!refs.length, staleTime:0,
+    queryFn: async () => {
+      const used = new Set<string>();
+      for (let i=0;i<refs.length;i+=75) {
+        const {data,error} = await supabase.from("inventory_packed_orders").select("sub_order").in("sub_order",refs.slice(i,i+75));
+        if (error) throw error;
+        for (const r of data) used.add(r.sub_order);
+      }
+      return used;
+    }
+  });
   const [submitting, setSubmitting] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
 
   const matched = useMemo<MatchedItem[]>(() => {
+    const seen = new Set<string>();
     return rows.map((raw, idx) => {
       const key = `${idx}:${raw.sku}:${raw.size}`;
+      const ref = raw.orderNo?.trim();
+      if (split && !ref) return {key,raw,status:"error",reason:"Missing sub-order number. Enter manually.",include:false};
+      if (ref && (seen.has(ref) || packed.data?.has(ref))) return {key,raw,status:"error",reason:seen.has(ref)?"Duplicate in this file":"Already packed",include:false};
+      if (ref) seen.add(ref);
       const catalog = findCatalogForSku(catalogs, raw.sku);
-      if (!catalog) return { key, raw, status: "error", reason: "SKU not found in catalogs", include: false };
+      if (!catalog) return { key, raw, status: "error", reason: "Missing or duplicate catalog SKU", include: false };
       if (!catalog.product) return { key, raw, status: "error", reason: "Catalog not linked to a product", include: false, catalog };
-      const sizes = catalog.product.product_sizes ?? [];
-      const want = normalizeSize(raw.size);
-      const mapped = (catalog.size_map ?? []).find((m) => normalizeSize(m.catalog_size_label) === want);
-      const size = mapped ? sizes.find((s) => s.id === mapped.product_size_id) : sizes.find((s) => normalizeSize(s.size_label) === want);
+      const size = resolveStockSize(catalog,raw.size);
       if (!size) {
         return { key, raw, status: "error", catalog, productName: catalog.product.name, reason: raw.size ? `Size "${raw.size}" not on product` : "Size missing on label", include: false };
       }
-      const overflow = raw.qty > size.stock_qty;
-      return {
-        key, raw, status: overflow ? "warn" : "ok",
-        reason: overflow ? `Qty ${raw.qty} exceeds stock ${size.stock_qty}` : undefined,
-        catalog, productName: catalog.product.name, sizeId: size.id, sizeLabel: size.size_label, stock: size.stock_qty, include: true,
-      };
+      if (size.opening_qty) return {key,raw,status:"error",reason:"Set the opening split in Inventory first",include:false};
+      return { key,raw,status:"ok",catalog,productName:catalog.product.name,sizeId:size.id,
+        sizeLabel:size.size_label,stock:availableToPack(size),include:true };
     });
-  }, [rows, catalogs]);
+  }, [rows, catalogs,packed.data,split]);
 
-  const withOverrides = matched.map((m) => ({ ...m, include: overrides[m.key] ?? m.include }));
+  const selected = matched.map(m=>({...m,include:m.status!=="error" && (overrides[m.key] ?? m.include)}));
+  const totals = quantitiesBySize(selected);
+  const withOverrides = selected.map<MatchedItem>(m=>{
+    const total = totals.get(m.sizeId!) ?? 0;
+    if (m.sizeId && (total > m.stock! || !m.include)) return {...m,status:"warn",
+      reason: m.include ? m.sizeLabel+" needs "+total+" across all SKUs. Available: "+m.stock : "Excluded from this import"};
+    return m;
+  });
   const okItems = withOverrides.filter((m) => m.status === "ok");
   const warnItems = withOverrides.filter((m) => m.status === "warn");
   const errItems = withOverrides.filter((m) => m.status === "error");
@@ -79,30 +102,25 @@ export function OrderImportReview({
   const confirm = async () => {
     if (grouped.length === 0) { toast.error("Nothing to import"); return; }
     setSubmitting(true);
-    let ok = 0, fail = 0;
-    for (const g of grouped) {
-      const items = g.items.map((it) => ({ product_size_id: it.sizeId!, qty: it.raw.qty }));
-      const { error } = await supabase.rpc("apply_daily_order", {
-        p_catalog_id: g.catalog.id, p_order_date: new Date().toISOString().slice(0, 10),
-        p_note: `Imported from ${source}`, p_items: items,
-      });
-      if (error) { fail++; toast.error(`${g.catalog.sku ?? g.productName}: ${error.message}`); } else ok++;
-    }
-    qc.invalidateQueries({ queryKey: ["daily_orders"] });
-    qc.invalidateQueries({ queryKey: ["products"] });
-    qc.invalidateQueries({ queryKey: ["catalogs"] });
-    qc.invalidateQueries({ queryKey: ["report"] });
-    qc.invalidateQueries({ queryKey: ["sku_usage"] });
-    qc.invalidateQueries({ queryKey: ["undo_log"] });
-    setSubmitting(false);
-    if (ok > 0) toast.success(`${ok} order${ok > 1 ? "s" : ""} deducted from stock`);
-    if (fail === 0) { onOpenChange(false); onConfirmed?.(); }
+    try {
+      const batches = grouped.map(g=>({
+        catalog:g.catalog,
+        items:withOverrides.filter(it=>it.include && it.catalog?.id===g.catalog.id).map(it=>({
+          product_size_id:it.sizeId!,qty:it.raw.qty,online_size:it.raw.size,order_no:it.raw.orderNo?.trim(),
+        })),
+      }));
+      await postStock(request,source,date,"Imported from "+source,batches);
+      toast.success(totalUnits+" units packed");
+      onOpenChange(false);
+      onConfirmed?.();
+    } catch(e:any) { toast.error(e.message); }
+    finally { await refreshStock(qc); setSubmitting(false); }
   };
 
   const toggle = (key: string, include: boolean) => setOverrides((o) => ({ ...o, [key]: include }));
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={v=>{if (!submitting) onOpenChange(v);}}>
       <SheetContent side="bottom" className="sm:mx-auto sm:max-w-2xl">
         <SheetHeader><SheetTitle>Review orders from {source === "label" ? "labels" : "manifest"}</SheetTitle></SheetHeader>
 
@@ -113,7 +131,9 @@ export function OrderImportReview({
         </div>
 
         <div className="mt-3 rounded-lg border border-border bg-accent/40 p-2 text-xs">
-          <b>{grouped.length}</b> catalog{grouped.length === 1 ? "" : "s"} · <b>{totalUnits}</b> units will deduct
+          <b>{grouped.length}</b> catalog{grouped.length === 1 ? "" : "s"} · <b>{totalUnits}</b> units · {split ? "Uploaded" : "Available stock"} · {date}
+          {packed.isFetching && <p>Checking previous imports…</p>}
+          {packed.isError && <p className="text-destructive">Could not check previously packed orders. Retry this import.</p>}
         </div>
 
         <div className="mt-4 space-y-3">
@@ -135,7 +155,7 @@ export function OrderImportReview({
             </Section>
           )}
           {warnItems.length > 0 && (
-            <Section title="Warnings (qty exceeds stock)" tone="warning">
+            <Section title="Review quantities or exclude lines" tone="warning">
               {warnItems.map((it) => <RowLine key={it.key} item={it} onToggle={toggle} />)}
             </Section>
           )}
@@ -148,7 +168,7 @@ export function OrderImportReview({
 
         <div className="sticky bottom-0 mt-4 flex gap-2 border-t border-border bg-background/95 pb-1 pt-3 backdrop-blur">
           <Button variant="outline" className="flex-1" onClick={() => onOpenChange(false)} disabled={submitting}>Cancel</Button>
-          <Button className="flex-1" onClick={confirm} disabled={submitting || grouped.length === 0}>
+          <Button className="flex-1" onClick={confirm} disabled={submitting || packed.isFetching || packed.isError || grouped.length===0 || warnItems.some(m=>m.include)}>
             {submitting ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Deducting…</> : `Confirm & deduct${autoConfirm ? " → crop" : ""}`}
           </Button>
         </div>

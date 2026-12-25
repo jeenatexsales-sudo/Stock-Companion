@@ -11,6 +11,8 @@ import InventoryPage from "@/pages/inventory/InventoryPage";
 import ReportsPage from "@/pages/reports/ReportsPage";
 import LabelsPage from "@/pages/labels/LabelsPage";
 import ProductionPlanningPage from "@/pages/planning/ProductionPlanningPage";
+import DemandPage from "@/pages/demand/DemandPage";
+import ReturnsPage from "@/pages/returns/ReturnsPage";
 import { Package } from "lucide-react";
 
 const queryClient = new QueryClient({
@@ -19,6 +21,7 @@ const queryClient = new QueryClient({
 
 function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
+
   if (loading) {
     return (
       <div className="grid min-h-svh place-items-center bg-background">
@@ -43,8 +46,10 @@ export default function App() {
           <Route path="/restock" element={<ProtectedLayout><RestockPage /></ProtectedLayout>} />
           <Route path="/inventory" element={<ProtectedLayout><InventoryPage /></ProtectedLayout>} />
           <Route path="/reports" element={<ProtectedLayout><ReportsPage /></ProtectedLayout>} />
-          <Route path="/labels" element={<ProtectedLayout><LabelsPage /></ProtectedLayout>} />
+          <Route path="/labels" element={<AppShell><LabelsPage /></AppShell>} />
           <Route path="/planning" element={<ProtectedLayout><ProductionPlanningPage /></ProtectedLayout>} />
+          <Route path="/demand" element={<ProtectedLayout><DemandPage /></ProtectedLayout>} />
+          <Route path="/returns" element={<ProtectedLayout><ReturnsPage /></ProtectedLayout>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

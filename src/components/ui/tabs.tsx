@@ -37,10 +37,11 @@ export function TabsTrigger({ value, children, className }: { value: string; chi
     <button
       type="button"
       role="tab"
+      aria-selected={active}
       onClick={() => ctx.setValue(value)}
       className={cn(
         "flex flex-1 items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium transition-all",
-        active ? "bg-card text-foreground shadow-warm" : "text-muted-foreground hover:text-foreground",
+        active ? "bg-card text-foreground shadow-surface" : "text-muted-foreground hover:text-foreground",
         className,
       )}
     >

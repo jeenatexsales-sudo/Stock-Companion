@@ -4,3 +4,12 @@ dist
 .env.local
 *.local
 tsconfig.tsbuildinfo
+
+# Local label verification files contain shipment data.
+/tmp/
+/output/
+
+# Local regression checks tied to a private backup and its exact costs and balances.
+/scripts/test-stock-controls.mjs
+.env.*
+!.env.example

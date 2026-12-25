@@ -60,7 +60,7 @@ export default function AuthPage() {
     <div className="flex min-h-svh items-center justify-center bg-background p-5">
       <div className="w-full max-w-sm space-y-6">
         <div className="text-center">
-          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-warm-md">
+          <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-surface-md">
             <Package className="h-5 w-5" />
           </div>
           <h1 className="mt-4 font-serif text-xl font-semibold">Welcome back</h1>
@@ -100,7 +100,7 @@ export default function AuthPage() {
 
         <p className="text-center text-xs text-muted-foreground">
           {mode === "signup" ? "Already have an account?" : "New here?"}{" "}
-          <button type="button" onClick={() => setMode(mode === "signup" ? "signin" : "signup")} className="font-medium text-primary hover:underline">
+          <button type="button" onClick={() => setMode(mode === "signup" ? "signin" : "signup")} className="touch-target font-medium text-primary hover:underline">
             {mode === "signup" ? "Sign in" : "Create account"}
           </button>
         </p>

@@ -35,8 +35,8 @@ export default {
         "2xl": "1.5rem",
       },
       boxShadow: {
-        warm: "0 1px 2px 0 rgb(61 46 32 / 0.04), 0 1px 3px 0 rgb(61 46 32 / 0.06)",
-        "warm-md": "0 4px 10px -2px rgb(61 46 32 / 0.08), 0 2px 6px -2px rgb(61 46 32 / 0.05)",
+        surface: "0 1px 2px 0 rgb(24 57 105 / 0.04), 0 1px 3px 0 rgb(24 57 105 / 0.06)",
+        "surface-md": "0 4px 10px -2px rgb(24 57 105 / 0.08), 0 2px 6px -2px rgb(24 57 105 / 0.05)",
       },
     },
   },

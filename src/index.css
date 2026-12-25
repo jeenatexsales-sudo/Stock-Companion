@@ -4,33 +4,28 @@
 
 @layer base {
   :root {
-    --background: 40 33% 96%;
-    --foreground: 30 12% 15%;
+    --background: 215 100% 98%;
+    --foreground: 218 52% 17%;
+    --card: 0 0% 100%;
+    --card-foreground: var(--foreground);
+    --border: 215 42% 88%;
+    --input: 215 34% 82%;
+    --muted: 215 60% 95%;
+    --muted-foreground: 216 22% 40%;
 
-    --card: 40 40% 99%;
-    --card-foreground: 30 12% 15%;
+    --primary: 221 78% 48%;
+    --primary-foreground: 0 0% 100%;
+    --primary-hover: 222 76% 39%;
+    --accent: 215 100% 94%;
+    --accent-foreground: 222 73% 36%;
+    --secondary: 214 75% 93%;
+    --secondary-foreground: 218 63% 26%;
+    --ring: var(--primary);
 
-    --border: 34 20% 87%;
-    --input: 34 20% 87%;
-
-    --muted: 36 24% 92%;
-    --muted-foreground: 30 8% 45%;
-
-    --accent: 22 55% 94%;
-    --accent-foreground: 16 45% 30%;
-
-    --primary: 16 65% 58%;
-    --primary-foreground: 40 40% 98%;
-
-    --secondary: 34 18% 90%;
-    --secondary-foreground: 30 12% 15%;
-
-    --success: 145 24% 42%;
-    --warning: 38 68% 42%;
-    --destructive: 8 55% 50%;
-    --destructive-foreground: 40 40% 98%;
-
-    --ring: 16 65% 58%;
+    --success: 163 82% 25%;
+    --warning: 241 51% 46%;
+    --destructive: 354 70% 43%;
+    --destructive-foreground: 0 0% 100%;
   }
 }
 
@@ -44,6 +39,7 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
+    accent-color: hsl(var(--primary));
     font-feature-settings: "cv11", "ss01";
   }
 }
@@ -62,11 +58,49 @@
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: hsl(34 20% 82%);
+  background: hsl(215 36% 78%);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* Make room for the pinned header and tab bar when a phone scrolls a field into view. */
+html {
+  scroll-padding-top: 3.5rem;
+}
+@media (max-width: 767px) {
+  html {
+    scroll-padding-bottom: calc(3.75rem + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 559px) {
+  html {
+    scroll-padding-bottom: calc(6.75rem + env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .touch-target, button[role="tab"], summary, :where(label:has(> input[type="checkbox"])) {
+    min-height: 44px;
+  }
+  input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+  [data-sonner-toast] [data-close-button]::after {
+    content: "";
+    position: absolute;
+    inset: -13px;
+  }
+  summary.cursor-pointer {
+    padding-block: 0.8rem;
+  }
+  input[type="date"] {
+    min-width: 0;
+    font-size: 16px;
+    padding-inline: 0.625rem;
+  }
 }
 
 @layer utilities {

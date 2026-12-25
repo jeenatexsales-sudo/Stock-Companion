@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,16 +9,19 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { StatCard } from "@/components/StatCard";
 import {
-  productsQuery, productionPlansQuery, salesVelocityQuery,
+  productsQuery, productionPlansQuery,
   type Product, type ProductionPlan, type ProductionPlanStatus,
 } from "@/lib/queries";
-import { supabase } from "@/lib/supabase";
+import { indiaDate } from "@/lib/utils";
+import { lotNumber, type Advice } from "@/lib/stockReview";
+import { useStockAdvice } from "@/hooks/use-stock-advice";
+import { stockCommand,refreshStock } from "@/lib/stockActions";
 import { toast } from "sonner";
 import { TrendingUp, Factory, Plus, Pencil, Trash2, Clock, PackageX } from "lucide-react";
 
 const DEFAULT_LOOKBACK = 30;
 const DEFAULT_SAFETY = 3;
-const DEFAULT_LEAD = 7;
+
 
 type PlanPrefill = { productId: string; items: { sizeId: string; sizeLabel: string; qty: number }[] };
 
@@ -42,61 +45,30 @@ export default function ProductionPlanningPage() {
   );
 }
 
-type SizeRec = {
-  productId: string; productName: string;
-  sizeId: string; sizeLabel: string; stock: number;
-  avgDaily: number; daysRemaining: number | null;
-  leadDays: number; usesDefaultLead: boolean;
-  recommendedQty: number; urgency: "urgent" | "soon" | "ok";
-  estDays: number | null;
-};
+type SizeRec = Advice;
 
 function RecommendationsTab({ onCreatePlan }: { onCreatePlan: (productId: string, items: PlanPrefill["items"]) => void }) {
   const [lookback, setLookback] = useState(DEFAULT_LOOKBACK);
   const [safety, setSafety] = useState(DEFAULT_SAFETY);
-  const { data: products = [] } = useQuery(productsQuery());
-  const { data: velocity = {} } = useQuery(salesVelocityQuery(lookback));
-
-  const { attention, slowMoving } = useMemo(() => {
-    const attention: SizeRec[] = [];
-    const slow: SizeRec[] = [];
-    for (const p of products) {
-      const leadDays = p.production_lead_days ?? DEFAULT_LEAD;
-      const usesDefaultLead = p.production_lead_days == null;
-      for (const s of p.product_sizes) {
-        const sold = velocity[s.id] ?? 0;
-        const avgDaily = sold / lookback;
-        if (avgDaily > 0) {
-          const daysRemaining = s.stock_qty / avgDaily;
-          const targetCoverage = leadDays + safety;
-          const recommendedQty = Math.max(0, Math.ceil(avgDaily * targetCoverage) - s.stock_qty);
-          const urgency: SizeRec["urgency"] = daysRemaining <= leadDays ? "urgent" : daysRemaining <= targetCoverage ? "soon" : "ok";
-          const estDays = p.production_batch_qty ? Math.ceil((recommendedQty * leadDays) / p.production_batch_qty) : null;
-          if (recommendedQty > 0) {
-            attention.push({ productId: p.id, productName: p.name, sizeId: s.id, sizeLabel: s.size_label, stock: s.stock_qty, avgDaily, daysRemaining, leadDays, usesDefaultLead, recommendedQty, urgency, estDays });
-          }
-        } else if (s.stock_qty > 0) {
-          slow.push({ productId: p.id, productName: p.name, sizeId: s.id, sizeLabel: s.size_label, stock: s.stock_qty, avgDaily: 0, daysRemaining: null, leadDays, usesDefaultLead, recommendedQty: 0, urgency: "ok", estDays: null });
-        }
-      }
-    }
-    const order = { urgent: 0, soon: 1, ok: 2 };
-    attention.sort((a, b) => order[a.urgency] - order[b.urgency] || (a.daysRemaining ?? 0) - (b.daysRemaining ?? 0));
-    slow.sort((a, b) => b.stock - a.stock);
-    return { attention, slowMoving: slow };
-  }, [products, velocity, lookback, safety]);
-
+  const [today,setToday]=useState(indiaDate);
+  useEffect(()=>{const t=setInterval(()=>setToday(indiaDate()),30000);return ()=>clearInterval(t);},[]);
+  const {rows,report,pending,error}=useStockAdvice(today,safety);
+  const attention=rows.filter(r=>r.recommendedQty+r.upload+r.verify>0)
+    .sort((a,b)=>Number(b.urgency==="urgent")-Number(a.urgency==="urgent") || b.recommendedQty-a.recommendedQty);
+  const slowMoving=rows.filter(r=>r.stock>0 && r.forecast!=null &&
+    (r.excess || (r.weeks.length>=Math.ceil(lookback/7) && !r.weeks.slice(-Math.ceil(lookback/7)).some(Boolean))));
+  const missing=rows.filter(r=>r.forecast==null).length;
   const urgentCount = attention.filter((r) => r.urgency === "urgent").length;
   const soonCount = attention.filter((r) => r.urgency === "soon").length;
 
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl border border-border bg-card p-3 shadow-warm">
+      <div className="rounded-2xl border border-border bg-card p-3 shadow-surface">
         <div className="flex items-center gap-2 text-sm font-semibold"><TrendingUp className="h-4 w-4 text-primary" /> Demand analysis window</div>
         <div className="mt-2 grid grid-cols-2 gap-2">
           <div>
-            <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Sales lookback (days)</Label>
-            <Input type="number" min={7} value={lookback} onChange={(e) => setLookback(Math.max(7, parseInt(e.target.value, 10) || DEFAULT_LOOKBACK))} />
+            <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Slow stock check (days)</Label>
+            <Input type="number" min={7} max={84} value={lookback} onChange={(e) => setLookback(Math.min(84,Math.max(7, parseInt(e.target.value, 10) || DEFAULT_LOOKBACK)))} />
           </div>
           <div>
             <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Safety buffer (days)</Label>
@@ -104,7 +76,11 @@ function RecommendationsTab({ onCreatePlan }: { onCreatePlan: (productId: string
           </div>
         </div>
         <p className="mt-2 text-[11px] text-muted-foreground">
-          Recommended qty covers your production lead time (set per product in Inventory) plus this safety buffer, based on average daily sales over the lookback window.
+          Demand through {report.cutoff??"—"} · {report.windows.length} complete weeks. Lead time plus safety days, less physical stock and remaining in-progress lots due in time. Review pending receipts before cutting.
+          {report.unmappedUnits>0 && <> {report.unmappedUnits} historical units need mapping.</>}
+          {missing>0 && <> {missing} {missing===1?"size needs":"sizes need"} manual review.</>}
+          {!pending && !error && report.windows.length>0 && <strong className="mt-1 block">Upload {attention.reduce((n,r)=>n+r.upload,0)} · Produce {attention.reduce((n,r)=>n+r.recommendedQty,0)} units</strong>}
+          {(report.lag??0)>2 && <> Orders may be stale. Refresh Demand before cutting.</>}
         </p>
       </div>
 
@@ -114,10 +90,10 @@ function RecommendationsTab({ onCreatePlan }: { onCreatePlan: (productId: string
         <StatCard label="Slow-moving" value={slowMoving.length} tone="from-accent to-accent/40" />
       </div>
 
-      {attention.length === 0 ? (
+      {error || pending || !report.windows.length ? <p className="text-sm">{error?"Could not check demand or incoming lots. Refresh before planning.":pending?"Checking stock and demand…":"Upload complete order weeks in Demand to plan production."}</p> : attention.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border p-8 text-center">
           <TrendingUp className="mx-auto h-8 w-8 text-muted-foreground/50" />
-          <p className="mt-2 text-sm font-medium">Nothing needs restocking right now</p>
+          <p className="mt-2 text-sm font-medium">No shortages found for sizes with forecasts</p>
           <p className="text-xs text-muted-foreground">Recommendations appear once sizes have recent sales and stock is running down.</p>
         </div>
       ) : (
@@ -129,13 +105,13 @@ function RecommendationsTab({ onCreatePlan }: { onCreatePlan: (productId: string
       {slowMoving.length > 0 && (
         <div className="space-y-2">
           <h4 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <PackageX className="h-3.5 w-3.5" /> Slow-moving (no sales in {lookback}d, still in stock)
+            <PackageX className="h-3.5 w-3.5" /> Excess stock or no orders in {Math.ceil(lookback/7)} weeks
           </h4>
           {slowMoving.map((r) => (
             <div key={`${r.productId}-${r.sizeId}`} className="flex items-center justify-between rounded-xl border border-border bg-card p-2.5 text-xs">
               <div className="min-w-0">
-                <div className="truncate font-medium">{r.productName}</div>
-                <div className="text-muted-foreground">size {r.sizeLabel}</div>
+                <div className="break-words font-medium">{r.productName}</div>
+                <div className="text-muted-foreground">size {r.sizeLabel} · {r.excess?"Over four weeks of demand":"No recent orders"}</div>
               </div>
               <div className="text-right">
                 <div className="font-bold tabular-nums">{r.stock}</div>
@@ -157,15 +133,19 @@ function RecRow({ r, onCreatePlan }: { r: SizeRec; onCreatePlan: (productId: str
   }[r.urgency];
 
   return (
-    <div className="rounded-2xl border border-border bg-card p-3 shadow-warm">
+    <div className="rounded-2xl border border-border bg-card p-3 shadow-surface">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-semibold">{r.productName}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="min-w-0 break-words text-sm font-semibold">{r.productName}</span>
             <span className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${urgencyMeta.cls}`}>{urgencyMeta.label}</span>
           </div>
           <div className="mt-0.5 text-[11px] text-muted-foreground">
             size <b>{r.sizeLabel}</b> · stock <b>{r.stock}</b> · ~{r.avgDaily.toFixed(1)}/day{r.daysRemaining != null ? ` · ${Math.floor(r.daysRemaining)}d left` : ""}
+          </div>
+          <div className="mt-1 text-xs">Target {r.target} · Due {r.incoming}
+            {r.upload>0 && <> · Upload {r.upload}</>}{r.verify>0 && <> · Verify {r.verify}</>}
+            {r.earlyGap>0 && <> · {r.earlyGap} needed before the next delivery</>}
           </div>
           {r.usesDefaultLead && <div className="mt-0.5 text-[10px] text-muted-foreground">Using default {r.leadDays}d lead time — set an actual lead time on this product for accuracy.</div>}
         </div>
@@ -175,9 +155,9 @@ function RecRow({ r, onCreatePlan }: { r: SizeRec; onCreatePlan: (productId: str
         </div>
       </div>
       {r.estDays != null && <div className="mt-1.5 text-[11px] text-muted-foreground">≈ {r.estDays} day{r.estDays === 1 ? "" : "s"} to produce at your batch rate</div>}
-      <Button size="sm" variant="outline" className="mt-2 w-full" onClick={() => onCreatePlan(r.productId, [{ sizeId: r.sizeId, sizeLabel: r.sizeLabel, qty: r.recommendedQty }])}>
+      {r.recommendedQty>0 && <Button size="sm" variant="outline" className="mt-2 w-full" onClick={() => onCreatePlan(r.productId, [{ sizeId: r.sizeId, sizeLabel: r.sizeLabel, qty: r.recommendedQty }])}>
         <Plus className="mr-1 h-3.5 w-3.5" /> Create production plan
-      </Button>
+      </Button>}
     </div>
   );
 }
@@ -206,14 +186,14 @@ function PlansTab({ prefill, onPrefillConsumed }: { prefill: PlanPrefill | null;
       )}
 
       <div className="space-y-2">
-        {activePlans.map((p) => <PlanCard key={p.id} plan={p} onEdit={() => { setEditing(p); setOpen(true); }} />)}
+        {activePlans.map((p) => <PlanCard key={p.id} plan={p} onEdit={(complete) => { setEditing(complete?{...p,status:"completed"}:p); setOpen(true); }} />)}
       </div>
 
       {donePlans.length > 0 && (
         <details className="rounded-2xl border border-border bg-card/50 p-3">
           <summary className="cursor-pointer text-xs font-semibold text-muted-foreground">Completed / cancelled ({donePlans.length})</summary>
           <div className="mt-2 space-y-2">
-            {donePlans.map((p) => <PlanCard key={p.id} plan={p} onEdit={() => { setEditing(p); setOpen(true); }} />)}
+            {donePlans.map((p) => <PlanCard key={p.id} plan={p} onEdit={(complete) => { setEditing(complete?{...p,status:"completed"}:p); setOpen(true); }} />)}
           </div>
         </details>
       )}
@@ -232,7 +212,7 @@ function PlansTab({ prefill, onPrefillConsumed }: { prefill: PlanPrefill | null;
   );
 }
 
-function PlanCard({ plan, onEdit }: { plan: ProductionPlan; onEdit: () => void }) {
+function PlanCard({ plan, onEdit }: { plan: ProductionPlan; onEdit: (complete?:boolean) => void }) {
   const qc = useQueryClient();
   const totalQty = plan.items.reduce((s, it) => s + it.qty, 0);
   const daysToProduce = plan.product?.production_batch_qty && plan.product?.production_lead_days
@@ -241,17 +221,12 @@ function PlanCard({ plan, onEdit }: { plan: ProductionPlan; onEdit: () => void }
 
   const setStatus = useMutation({
     mutationFn: async (status: ProductionPlanStatus) => {
-      const { error } = await supabase.from("production_plans").update({ status, updated_at: new Date().toISOString() }).eq("id", plan.id);
-      if (error) throw error;
+      await stockCommand("plan",{id:plan.id,version:plan.updated_at,product:plan.product_id,status,
+        lot:plan.lot_no||lotNumber(indiaDate()),date:plan.target_date,note:plan.note,
+        items:plan.items.map(i=>({product_size_id:i.product_size_id,qty:i.qty}))});
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["production_plans"] }); toast.success("Status updated"); },
-    onError: (e: any) => toast.error(e.message),
-  });
-
-  const del = useMutation({
-    mutationFn: async () => { const { error } = await supabase.from("production_plans").delete().eq("id", plan.id); if (error) throw error; },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["production_plans"] }); toast.success("Plan deleted"); },
-    onError: (e: any) => toast.error(e.message),
+    onSuccess: () => { void refreshStock(qc); toast.success("Status updated"); },
+    onError: (e: Error) => toast.error(e.message),
   });
 
   const statusMeta: Record<ProductionPlanStatus, { label: string; cls: string }> = {
@@ -265,7 +240,7 @@ function PlanCard({ plan, onEdit }: { plan: ProductionPlan; onEdit: () => void }
   const isDone = plan.status === "completed" || plan.status === "cancelled";
 
   return (
-    <div className={`rounded-2xl border border-border bg-card p-3 shadow-warm ${isDone ? "opacity-70" : ""}`}>
+    <div className={`rounded-2xl border border-border bg-card p-3 shadow-surface ${isDone ? "opacity-70" : ""}`}>
       <div className="flex items-start gap-3">
         {plan.product?.image_url ? (
           <img src={plan.product.image_url} alt="" className="h-12 w-12 shrink-0 rounded-xl border border-border object-cover" />
@@ -273,14 +248,15 @@ function PlanCard({ plan, onEdit }: { plan: ProductionPlan; onEdit: () => void }
           <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-accent"><Factory className="h-5 w-5 text-accent-foreground" /></div>
         )}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-semibold">{plan.product?.name ?? "Unknown product"}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="min-w-0 break-words text-sm font-semibold">{plan.product?.name ?? "Unknown product"}</span>
             <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${meta.cls}`}>{meta.label}</span>
           </div>
           <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
             <Clock className="h-3 w-3" /> {plan.target_date ? `Target: ${plan.target_date}` : "No target date set"}
             {daysToProduce != null && ` · ~${daysToProduce}d at batch rate`}
           </div>
+          {plan.lot_no && <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">Lot {plan.lot_no}</div>}
           <div className="mt-1.5 flex flex-wrap gap-1">
             {plan.items.map((it) => (
               <span key={it.id} className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground">{it.size_label}: {it.qty}</span>
@@ -296,21 +272,21 @@ function PlanCard({ plan, onEdit }: { plan: ProductionPlan; onEdit: () => void }
       <div className="mt-2 flex flex-wrap gap-1.5">
         {!isDone && (
           <>
-            <Button size="sm" variant="outline" onClick={onEdit}><Pencil className="mr-1 h-3 w-3" /> Edit</Button>
+            <Button size="sm" variant="outline" onClick={()=>onEdit()}><Pencil className="mr-1 h-3 w-3" /> Edit</Button>
             {plan.status !== "in_progress" && <Button size="sm" variant="outline" onClick={() => setStatus.mutate("in_progress")}>Start</Button>}
             {plan.status !== "delayed" && <Button size="sm" variant="outline" onClick={() => setStatus.mutate("delayed")}>Mark delayed</Button>}
-            <Button size="sm" variant="success" onClick={() => setStatus.mutate("completed")}>Mark completed</Button>
+            <Button size="sm" variant="success" onClick={() => onEdit(true)}>Mark completed</Button>
           </>
         )}
-        <Button size="icon" variant="ghost" className="ml-auto text-destructive" onClick={() => { if (confirm("Delete this production plan?")) del.mutate(); }}>
+        {!isDone && <Button size="icon" variant="ghost" aria-label="Cancel plan" className="ml-auto text-destructive" onClick={() => { if (confirm("Cancel this production plan and keep its history?")) setStatus.mutate("cancelled"); }}>
           <Trash2 className="h-4 w-4" />
-        </Button>
+        </Button>}
       </div>
     </div>
   );
 }
 
-function PlanForm({
+export function PlanForm({
   plan, products, prefill, onDone,
 }: { plan: ProductionPlan | null; products: Product[]; prefill: PlanPrefill | null; onDone: () => void }) {
   const qc = useQueryClient();
@@ -318,6 +294,9 @@ function PlanForm({
   const [status, setStatus] = useState<ProductionPlanStatus>(plan?.status ?? "planned");
   const [targetDate, setTargetDate] = useState(plan?.target_date ?? "");
   const [note, setNote] = useState(plan?.note ?? "");
+  const [lotNo, setLotNo] = useState(()=>plan?.lot_no || lotNumber(indiaDate()));
+  const [request]=useState(()=>crypto.randomUUID());
+  const [actual,setActual]=useState<Record<string,string>>({});
   const [qtyMap, setQtyMap] = useState<Record<string, number>>(() => {
     const m: Record<string, number> = {};
     if (plan) for (const it of plan.items) m[it.product_size_id] = it.qty;
@@ -330,45 +309,20 @@ function PlanForm({
 
   const save = useMutation({
     mutationFn: async () => {
-      const { data: userRes } = await supabase.auth.getUser();
-      const userId = userRes.user?.id;
-      if (!userId) throw new Error("Not signed in");
-      if (!productId) throw new Error("Pick a product");
+      if (!productId || !product) throw new Error("Pick a product");
       const items = Object.entries(qtyMap).filter(([, q]) => q > 0);
+      if (items.some(([id]) => !sizes.some(s => s.id === id))) {
+        throw new Error("The available sizes changed. Reopen the plan and review quantities.");
+      }
       if (items.length === 0) throw new Error("Enter a qty for at least one size");
 
-      const payload = { product_id: productId, status, target_date: targetDate || null, note: note.trim() || null };
-      let planId = plan?.id;
-      if (planId) {
-        const { error } = await supabase.from("production_plans").update({ ...payload, updated_at: new Date().toISOString() }).eq("id", planId);
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase.from("production_plans").insert({ ...payload, user_id: userId }).select("id").single();
-        if (error) throw error;
-        planId = data.id;
-      }
-
-      const existingIds = (plan?.items ?? []).map((it) => it.product_size_id);
-      const keepIds = items.map(([sid]) => sid);
-      const toDeleteSizeIds = existingIds.filter((id) => !keepIds.includes(id));
-      if (toDeleteSizeIds.length) {
-        const { error } = await supabase.from("production_plan_items").delete().eq("plan_id", planId).in("product_size_id", toDeleteSizeIds);
-        if (error) throw error;
-      }
-
-      for (const [sizeId, qty] of items) {
-        const existing = plan?.items.find((it) => it.product_size_id === sizeId);
-        if (existing) {
-          const { error } = await supabase.from("production_plan_items").update({ qty }).eq("id", existing.id);
-          if (error) throw error;
-        } else {
-          const { error } = await supabase.from("production_plan_items").insert({ plan_id: planId!, product_size_id: sizeId, qty, user_id: userId });
-          if (error) throw error;
-        }
-      }
+      await stockCommand("plan",{id:plan?.id,version:plan?.updated_at,product:productId,status,
+        lot:lotNo.trim(),date:targetDate||null,note:note.trim()||null,items:items.map(([product_size_id,qty])=>({
+          product_size_id,qty,produced:status==="completed"?Number(actual[product_size_id]):null
+        }))},request);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["production_plans"] });
+      void refreshStock(qc);
       toast.success(plan ? "Plan updated" : "Plan created"); onDone();
     },
     onError: (e: any) => toast.error(e.message),
@@ -386,7 +340,10 @@ function PlanForm({
 
       {product && sizes.length > 0 && (
         <div className="space-y-2">
-          <Label>Qty to produce per size</Label>
+          <div className="flex items-center justify-between">
+            <Label>Qty to produce per size</Label>
+            <span className="text-sm font-medium tabular-nums">{sizes.reduce((sum, s) => sum + (qtyMap[s.id] || 0), 0)} total</span>
+          </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {sizes.map((s) => (
               <label key={s.id} className="rounded-lg border border-border bg-card p-2">
@@ -402,7 +359,15 @@ function PlanForm({
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-2">
+      {status==="completed" && <div className="space-y-2">
+        <Label>Actual units produced per size</Label>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{sizes.filter(s=>qtyMap[s.id]>0).map(s=>
+          <label key={s.id} className="text-xs">{s.size_label} · planned {qtyMap[s.id]}
+            <Input type="number" required min={0} step={1} placeholder="Actual" value={actual[s.id]??""} onChange={e=>setActual({...actual,[s.id]:e.target.value})}/>
+          </label>)}</div>
+        <p className="text-xs">Stock changes only when you record the lot in Restock.</p>
+      </div>}
+      <div className="grid grid-cols-1 gap-2 min-[390px]:grid-cols-2">
         <div className="space-y-1.5">
           <Label>Status</Label>
           <Select value={status} onChange={(e) => setStatus(e.target.value as ProductionPlanStatus)}>
@@ -417,6 +382,12 @@ function PlanForm({
           <Label>Target ready date</Label>
           <Input type="date" value={targetDate} onChange={(e) => setTargetDate(e.target.value)} />
         </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label>Lot no.</Label>
+        <Input required value={lotNo} onChange={(e) => setLotNo(e.target.value)} placeholder="e.g. LOT-2026-07-25-A" />
+        <p className="text-[11px] text-muted-foreground">Use the same lot no. when restocking after this batch is produced — Reports will match produced qty to restocked qty.</p>
       </div>
 
       <div className="space-y-1.5">

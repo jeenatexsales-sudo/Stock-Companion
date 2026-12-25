@@ -37,31 +37,13 @@ export function extractCourier(pageText: string): string {
   return COURIER_CANONICAL[key] ?? m[1].trim();
 }
 
-async function ensureScript(src: string, isReady: () => boolean, name: string) {
-  if (isReady()) return;
-  const s = document.createElement("script");
-  s.src = src;
-  await new Promise<void>((resolve, reject) => {
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error(`Failed to load ${name}`));
-    document.head.appendChild(s);
-  });
-  const start = Date.now();
-  while (!isReady()) {
-    if (Date.now() - start > 15000) throw new Error(`${name} not available`);
-    await new Promise((r) => setTimeout(r, 80));
-  }
-}
-
 export async function ensurePdfJs() {
-  await ensureScript(
-    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
-    () => !!window.pdfjsLib,
-    "pdf.js",
-  );
-  if (window.pdfjsLib && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  if (!window.pdfjsLib) {
+    const pdfjs = await import("pdfjs-dist");
+    const worker = await import("pdfjs-dist/build/pdf.worker.min.js?url");
+    pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+    // Disable dynamic evaluation when handling uploaded PDFs.
+    window.pdfjsLib = { ...pdfjs, getDocument: (options: any) => pdfjs.getDocument({ ...options, isEvalSupported: false }) };
   }
 }
 

@@ -1,0 +1,43 @@
+.ms-preview {
+  display: grid; grid-template-columns:minmax(0,1fr); gap:14px;
+  font-variant-numeric:tabular-nums; color:hsl(var(--foreground));
+}
+.ms-box { border-radius:16px; border:1px solid hsl(var(--border)); background:#fff; overflow:hidden; }
+.ms-pill { display:inline-flex; align-items:center; gap:5px; border-radius:8px; padding:4px 8px; font-size:12px; font-weight:600; }
+.ms-info,.ms-foot { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; padding:12px 16px; }
+.ms-info { border-bottom:1px solid #e7eef8; font-size:14px; }
+.ms-foot { background:hsl(var(--background)); color:hsl(var(--muted-foreground)); border-top:1px solid #e7eef8; font-size:13px; }
+.ms-card { display:grid; gap:4px; text-align:left; border:1px solid hsl(var(--border)); background:hsl(var(--background)); border-radius:12px; padding:14px 18px; font-size:13px; }
+.ms-card:hover { background:hsl(var(--muted)); }
+.ms-card[aria-pressed=true] { border-color:hsl(var(--primary)); background:hsl(var(--accent)); }
+.ms-card strong { font-size:28px; line-height:1.25; letter-spacing:-.03em; }
+.ms-filters { display:grid; grid-template-columns:minmax(0,1fr) 180px 130px; gap:8px; }
+.ms-table { table-layout:fixed; width:100%; font-size:13px; text-align:left; }
+.ms-table th { font-weight:600; background:hsl(var(--background)); color:hsl(var(--muted-foreground)); font-size:12px; }
+.ms-table th, .ms-table td { padding:12px 15px; overflow-wrap:anywhere; }
+.ms-table td { border-top:1px solid #e7eef8; }
+.ms-table th:first-child { width:40%; }
+.ms-table th:nth-child(2) { width:17%; }
+.ms-table tr > :last-child { width:12%; text-align:right; }
+.ms-table summary { cursor:pointer; }
+.ms-table tr:hover { background:hsl(var(--background)); }
+@container inventory (max-width:650px) {
+  .inventory-nav [role=tablist] { width:100%; gap:0; }
+  .inventory-nav [role=tab] { padding:10px 2px; font-size:13px; }
+  .inventory-nav [role=tab] svg { display:none; }
+  .ms-info,.ms-foot { padding:10px 12px; font-size:12px; }
+  .ms-card { padding:10px 3px; justify-items:center; font-size:11px; text-align:center; }
+  .ms-card strong { font-size:22px; }
+  .ms-filters { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); }
+  .ms-filters > div { grid-column:1/-1; }
+  .ms-filters select { padding:0 6px; font-size:13px; }
+  .ms-table thead { display:none; }
+  .ms-table,.ms-table tbody { display:block; }
+  .ms-table tr { display:grid; grid-template-columns: minmax(0,1fr) auto; padding:12px; gap:7px; }
+  .ms-table tr + tr { border-top:1px solid #e7eef8; }
+  .ms-table td { padding:0; border:none; }
+  .ms-table td:first-child { grid-column:1/-1; }
+  .ms-table tr > :last-child { grid-row:2; grid-column:2; width:auto; }
+  .ms-table td:last-child::after { content:" units"; }
+  .ms-table td:nth-child(3) { grid-column:1/-1; }
+}

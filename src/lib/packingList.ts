@@ -1,8 +1,9 @@
 // Aggregates parsed shipping-label rows into a SKU-wise (or merged-group-wise) packing list.
 import type { ParsedRow } from "./parseOrdersPdf";
-import type { MergeGroup } from "@/components/SkuMergeGroups";
-import { normalizeSize, resolveSizeOrder } from "./sizeOrder";
-import { findCatalogForSku, type Catalog } from "./queries";
+import type { MergeGroup } from "./labelGroups";
+import { normalizeSize, autoSortSizes } from "./sizeOrder";
+import type { Catalog } from "./queries";
+import { findCatalogForSku, resolveStockSize } from "./inventory";
 
 const NO_SIZE = "(no size)";
 
@@ -13,16 +14,8 @@ function resolveSize(row: ParsedRow, catalogs: Catalog[]): string {
   if (!row.size) return NO_SIZE;
   const want = normalizeSize(row.size);
   const catalog = findCatalogForSku(catalogs, row.sku);
-  if (catalog?.product) {
-    const mapped = (catalog.size_map ?? []).find((m) => normalizeSize(m.catalog_size_label) === want);
-    if (mapped) {
-      const size = catalog.product.product_sizes.find((s) => s.id === mapped.product_size_id);
-      if (size) return normalizeSize(size.size_label);
-    }
-    const direct = catalog.product.product_sizes.find((s) => normalizeSize(s.size_label) === want);
-    if (direct) return normalizeSize(direct.size_label);
-  }
-  return want;
+  const size = catalog && resolveStockSize(catalog, row.size);
+  return size ? normalizeSize(size.size_label) : want;
 }
 
 export interface PackingListRow {
@@ -46,7 +39,7 @@ export interface PackingListSummary {
 
 export function buildPackingList(rows: ParsedRow[], groups: MergeGroup[] = [], catalogs: Catalog[] = []): PackingListSummary {
   const skuToGroup = new Map<string, string>();
-  for (const g of groups) for (const s of g.skus) skuToGroup.set(s, g.name);
+  for (const g of groups) for (const s of g.skus) skuToGroup.set(s.trim().toLowerCase(), g.id);
 
   const map = new Map<string, PackingListRow>();
   const orderSet = new Set<string>();
@@ -57,20 +50,22 @@ export function buildPackingList(rows: ParsedRow[], groups: MergeGroup[] = [], c
     const courier = r.courier?.trim() || "Unknown";
     courierTotals[courier] = (courierTotals[courier] ?? 0) + 1;
     if (!r.sku) { unresolvedLabels++; continue; }
-    const name = skuToGroup.get(r.sku) ?? r.sku;
+    const groupId = skuToGroup.get(r.sku.trim().toLowerCase());
+    const name = groupId ? groups.find(g => g.id === groupId)!.name : r.sku;
+    const rowKey = groupId ? "group:" + groupId : "sku:" + r.sku;
     const size = resolveSize(r, catalogs);
-    const row = map.get(name) ?? { name, skus: [], bySize: {}, total: 0, shipments: 0 };
+    const row = map.get(rowKey) ?? { name, skus: [], bySize: {}, total: 0, shipments: 0 };
     if (!row.skus.includes(r.sku)) row.skus.push(r.sku);
     row.bySize[size] = (row.bySize[size] ?? 0) + r.qty;
     row.total += r.qty;
     row.shipments += 1;
-    map.set(name, row);
+    map.set(rowKey, row);
     if (r.orderNo) orderSet.add(r.orderNo);
   }
 
   const list = Array.from(map.values()).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
   const allSizes = Array.from(new Set(list.flatMap((r) => Object.keys(r.bySize)))).filter((s) => s !== NO_SIZE);
-  const sizeOrder = resolveSizeOrder(allSizes);
+  const sizeOrder = autoSortSizes(allSizes);
   if (list.some((r) => r.bySize[NO_SIZE])) sizeOrder.push(NO_SIZE);
 
   const sizeTotals: Record<string, number> = {};

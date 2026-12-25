@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Crop, RotateCcw, Check } from "lucide-react";
 
@@ -13,14 +13,14 @@ interface Props {
 }
 
 type DragMode = "none" | "draw" | "move" | "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
-const HANDLE_SIZE = 28;
-const HANDLE_HIT = 32;
+const HANDLE_SIZE = 16;
+const HANDLE_HIT = 22;
 
 export function ManualCropCanvas({ pageImageUrl, initialRect, onConfirm, onCancel }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
-  const [scale, setScale] = useState(1);
+  const [scale, setScale] = useState(0);
   const [crop, setCrop] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [dragMode, setDragMode] = useState<DragMode>("none");
   const [dragStart, setDragStart] = useState<{ mx: number; my: number; rect: typeof crop } | null>(null);
@@ -53,20 +53,21 @@ export function ManualCropCanvas({ pageImageUrl, initialRect, onConfirm, onCance
     };
   }, [image]);
 
-  useEffect(() => {
-    if (!image || !canvasRef.current || !containerRef.current) return;
-    const container = containerRef.current;
-    const maxW = container.clientWidth - 16;
-    const maxH = Math.min(window.innerHeight * 0.6, 640);
-    const displayScale = Math.min(maxW / image.width, maxH / image.height, 1);
-    setScale(displayScale);
-    const canvas = canvasRef.current;
-    canvas.width = image.width;
-    canvas.height = image.height;
-    canvas.style.width = `${image.width * displayScale}px`;
-    canvas.style.height = `${image.height * displayScale}px`;
-    redraw(canvas, image, displayScale, crop);
-  }, [image, crop]);
+  useLayoutEffect(() => {
+    if (!image || !containerRef.current) return;
+    // Only resize the display. The selected area stays in source-image pixels.
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      setScale(Math.min(contentRect.width / image.width, contentRect.height / image.height, 1));
+      setDragMode("none");
+      setDragStart(null);
+    });
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, [image]);
+
+  useLayoutEffect(() => {
+    if (image && canvasRef.current && scale > 0) redraw(canvasRef.current, image, scale, crop);
+  }, [image, scale, crop]);
 
   const redraw = (canvas: HTMLCanvasElement, img: HTMLImageElement, ds: number, rect: typeof crop) => {
     const ctx = canvas.getContext("2d")!;
@@ -75,18 +76,18 @@ export function ManualCropCanvas({ pageImageUrl, initialRect, onConfirm, onCance
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     if (rect && rect.w > 2 && rect.h > 2) {
       const { x, y, w, h } = rect;
-      ctx.fillStyle = "rgba(45,35,26,0.5)";
+      ctx.fillStyle = "rgba(15,35,68,0.5)";
       ctx.fillRect(0, 0, canvas.width, y);
       ctx.fillRect(0, y + h, canvas.width, canvas.height - y - h);
       ctx.fillRect(0, y, x, h);
       ctx.fillRect(x + w, y, canvas.width - x - w, h);
-      ctx.strokeStyle = "#D97757";
+      ctx.strokeStyle = "#2563eb";
       ctx.lineWidth = 2 / ds;
       ctx.setLineDash([6 / ds, 3 / ds]);
       ctx.strokeRect(x, y, w, h);
       ctx.setLineDash([]);
-      const hs = HANDLE_SIZE / ds;
-      ctx.fillStyle = "#D97757";
+      const hs = Math.min(HANDLE_SIZE / ds, Math.min(w, h) / 5);
+      ctx.fillStyle = "#2563eb";
       const corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h], [x + w / 2, y], [x + w / 2, y + h], [x, y + h / 2], [x + w, y + h / 2]];
       corners.forEach(([cx, cy]) => {
         ctx.fillRect(cx - hs / 2, cy - hs / 2, hs, hs);
@@ -111,7 +112,8 @@ export function ManualCropCanvas({ pageImageUrl, initialRect, onConfirm, onCance
   const hitTest = (mx: number, my: number): DragMode => {
     if (!crop) return "draw";
     const { x, y, w, h } = crop;
-    const hs = HANDLE_HIT / scale;
+    // Leave a draggable centre even on a small landscape preview.
+    const hs = Math.min(HANDLE_HIT / scale, w / 3, h / 3);
     if (Math.abs(mx - x) < hs && Math.abs(my - y) < hs) return "nw";
     if (Math.abs(mx - (x + w)) < hs && Math.abs(my - y) < hs) return "ne";
     if (Math.abs(mx - x) < hs && Math.abs(my - (y + h)) < hs) return "sw";
@@ -164,22 +166,24 @@ export function ManualCropCanvas({ pageImageUrl, initialRect, onConfirm, onCance
   const hasCrop = crop && crop.w > 10 && crop.h > 10;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/40 p-3">
-      <div className="flex max-h-[95svh] w-full max-w-[95vw] flex-col overflow-hidden rounded-2xl bg-background shadow-2xl">
-        <div className="flex items-center justify-between border-b border-border p-3">
+    <div className="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-foreground/40 p-3">
+      <div className="flex max-h-full w-full max-w-[95vw] flex-col overflow-hidden rounded-2xl bg-background shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-border p-3">
           <div className="flex items-center gap-2">
             <Crop className="h-5 w-5 text-primary" />
             <h3 className="font-serif text-sm font-semibold">{initialRect ? "Adjust crop area" : "Draw crop area on first label"}</h3>
           </div>
         </div>
-        <div ref={containerRef} className="flex flex-1 items-center justify-center overflow-auto bg-muted/40 p-3">
+        <div ref={containerRef} className="flex h-[min(60dvh,640px)] min-h-0 items-center justify-center bg-muted/40 p-3">
           {image ? (
-            <canvas ref={canvasRef} className="cursor-crosshair rounded-lg border border-border shadow"
+            <canvas ref={canvasRef} width={image.width} height={image.height}
+              style={{ width: image.width * scale, height: image.height * scale }}
+              className="shrink-0 touch-none cursor-crosshair shadow"
               onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onMouseLeave={onUp}
-              onTouchStart={onDown} onTouchMove={onMove} onTouchEnd={onUp} />
+              onTouchStart={onDown} onTouchMove={onMove} onTouchEnd={onUp} onTouchCancel={onUp} />
           ) : <p className="text-sm text-muted-foreground">Loading…</p>}
         </div>
-        <div className="flex items-center justify-between gap-2 border-t border-border p-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border p-3 [&_button]:h-10">
           <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => setCrop(null)} disabled={!crop}><RotateCcw className="mr-1 h-3.5 w-3.5" /> Reset</Button>
